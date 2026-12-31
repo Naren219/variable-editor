@@ -6,6 +6,7 @@ import { v4 as uuidv4 } from "uuid";
 import Head from "next/head";
 import TaggedVariableItem from "./components/TaggedVariableItem";
 import './fabricOverrides';
+import { NEAR_TOLERANCE, PreciseCanvas } from "./PreciseCanvas";
 import { db } from "./firebase";
 import { doc, setDoc } from "firebase/firestore";
 import UploadItemCard from "./components/UploadItemCard";
@@ -38,6 +39,7 @@ const FabricEditor: React.FC = () => {
   const [taggedVariables, setTaggedVariables] = useState<TaggedVariable[]>([]);
   const [orderMap, setOrderMap] = useState<{ [key: string]: number }>({});
   const [sent, setSent] = useState<boolean>(false)
+  const [clickedUntagged, setClickedUntagged] = useState<boolean>(false);
   const uploadsRef = useRef<UploadItem[]>([]);
 
   useEffect(() => {
@@ -48,7 +50,7 @@ const FabricEditor: React.FC = () => {
     document.title = "Variable Editor"
 
     if (!canvasRef.current) return;
-    const fabricCanvas = new fabric.Canvas(canvasRef.current, {
+    const fabricCanvas = new PreciseCanvas(canvasRef.current, {
       width: 800,
       height: 600,
       backgroundColor: "#fff",
@@ -56,6 +58,10 @@ const FabricEditor: React.FC = () => {
     setCanvas(fabricCanvas);
 
     fabricCanvas.on("mouse:down", (e) => {
+      // Elements are only editable once their upload is tagged as the graphic
+      setClickedUntagged(
+        !!e.target && !uploadsRef.current.some((u) => u.type === "graphic")
+      );
       if (!e.target) {
         setSelectedObject(null);
         return;
@@ -250,12 +256,16 @@ const FabricEditor: React.FC = () => {
         return obj;
       }).filter((obj): obj is fabric.FabricObject => obj !== null);
 
-      const group = fabric.util.groupSVGElements(convertedObjects, options);
+      // Always wrap in a group (groupSVGElements doesn't for single-element SVGs),
+      // since selecting an element relies on its parent group's id.
+      const group = new fabric.Group(convertedObjects, options);
       (group as any).customId = id
       group.set("id", id);
 
       if ((group as fabric.Group).getObjects) {
         (group as fabric.Group).getObjects().forEach((obj) => {
+          // Lets near misses on thin lines through to the canvas' pixel check
+          if (obj.type !== "i-text") obj.padding = NEAR_TOLERANCE;
           if ((obj.type === "i-text" || obj.type === "text") && !obj.get("id")) {
             const uniqueId = uuidv4();
             obj.set("fabricId", uniqueId);
@@ -561,6 +571,12 @@ const FabricEditor: React.FC = () => {
             )}
           </div>
         </div>
+
+        {clickedUntagged && !uploads.some((u) => u.type === "graphic") && (
+          <p style={{ marginTop: "20px" }}>
+            To edit text and colors, first click &quot;Tag as Graphic&quot; on the uploaded file.
+          </p>
+        )}
 
         {selectedObject && (
           <div
